@@ -755,7 +755,8 @@ extern "C" __global__ void df_gqa_attn(const float* __restrict__ q,
 }
 
 extern "C" __global__ void df_conv_add(const float* __restrict__ x, const float* __restrict__ dyn,
-                                       const float* __restrict__ base, float* __restrict__ resid,
+)KS"
+R"KS(                                       const float* __restrict__ base, float* __restrict__ resid,
                                        int seq_len, int H, int klen, int group_size, int branch) {
     const int c = blockIdx.x * blockDim.x + threadIdx.x;
     const int t = blockIdx.y;

@@ -758,6 +758,10 @@ void nc_platform_unpin_thread() {
     for (int i = 0; i < 64; ++i) if ((m >> i) & 1ull) CPU_SET(i, &set);
     pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
 }
+
+bool nc_platform_replace_file(const std::string& from, const std::string& to) {
+    return std::rename(from.c_str(), to.c_str()) == 0;
+}
 BOOL SetThreadPriority(HANDLE, int) { return TRUE; }
 
 // Logical CPUs of the efficiency cores of a hybrid Intel processor ("16-27"), 0 on every other processor.

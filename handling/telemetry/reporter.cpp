@@ -11,10 +11,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <fstream>
 #include <sstream>
 
 #include "api/http_proto.h"
+#include "windows.h"
 #include "api/telemetry.h"
 #include "common/version.h"
 #include "load/json.h"
@@ -37,6 +39,12 @@ std::string trim_ws(const std::string& s) {
     while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) b--;
     return s.substr(a, b - a);
 }
+
+#ifdef _WIN32
+constexpr const char* kNullDev = "NUL";
+#else
+constexpr const char* kNullDev = "/dev/null";
+#endif
 
 std::string run_capture(const std::string& cmd, int* exit_code = nullptr) {
     FILE* fp = popen(cmd.c_str(), "r");
@@ -112,6 +120,17 @@ std::string generate_installation_id() {
         ok = (fread(raw, 1, sizeof(raw), f) == sizeof(raw));
         fclose(f);
     }
+#ifdef _WIN32
+    if (!ok) {  // no /dev/urandom: rand_s, not the time+pid LCG below (same-second ids would collide)
+        bool all = true;
+        for (size_t i = 0; i < sizeof(raw); i++) {
+            unsigned int r = 0;
+            if (rand_s(&r) != 0) { all = false; break; }
+            raw[i] = (uint8_t)r;
+        }
+        ok = all;
+    }
+#endif
     if (!ok) {
         uint64_t seed = (uint64_t)time(nullptr) ^ ((uint64_t)getpid() << 32);
         for (size_t i = 0; i < sizeof(raw); ++i) {
@@ -145,7 +164,7 @@ std::string reset_installation_id(const std::string& path) {
         fprintf(f, "%s\n", id.c_str());
         fclose(f);
         chmod(tmp.c_str(), 0600);
-        rename(tmp.c_str(), path.c_str());
+        nc_platform_replace_file(tmp, path);
     }
     return id;
 }
@@ -167,7 +186,7 @@ void detect_public_github_fork(const std::string& root_dir, bool offline, bool& 
     if (offline || root_dir.empty()) return;
 
     int rc = -1;
-    std::string remote = run_capture("git -C \"" + root_dir + "\" remote get-url origin 2>/dev/null", &rc);
+    std::string remote = run_capture("git -C \"" + root_dir + "\" remote get-url origin 2>" + kNullDev, &rc);
     if (rc != 0) return;
     std::string slug = parse_github_owner_repo(remote);
     if (slug.empty()) return;
@@ -179,9 +198,9 @@ void detect_public_github_fork(const std::string& root_dir, bool offline, bool& 
 
     // Verify public reachability without any credentials; private repos return 404 and are never reported.
     std::string code = trim_ws(run_capture(
-        "curl -sS --max-time 3 -o /dev/null -w '%{http_code}' "
-        "-H 'User-Agent: nimblechonk' "
-        "'https://api.github.com/repos/" + slug + "' 2>/dev/null", &rc));
+        std::string("curl -sS --max-time 3 -o ") + kNullDev + " -w '%{http_code}' "
+        "-H \"User-Agent: nimblechonk\" "
+        "\"https://api.github.com/repos/" + slug + "\" 2>" + kNullDev, &rc));
     if (rc == 0 && code == "200") {
         is_public_fork = true;
         public_repo = slug;
@@ -349,7 +368,7 @@ void StatsReporter::save_spool_locked() const {
     if (FILE* f = fopen(tmp.c_str(), "wb")) {
         fwrite(out.data(), 1, out.size(), f);
         fclose(f);
-        rename(tmp.c_str(), spool_path_.c_str());
+        nc_platform_replace_file(tmp, spool_path_);
     }
 }
 
@@ -403,23 +422,35 @@ std::string StatsReporter::build_payload_json(const std::string& day) const {
 bool StatsReporter::post_day_payload(const std::string& payload_json) const {
     if (offline_ || endpoint_.empty()) return false;
     // Write payload to temporary file to avoid shell escaping hazards
-    char tmpl[] = "/tmp/nc_stat_XXXXXX";
-    int fd = mkstemp(tmpl);
+#ifdef _WIN32
+    char tmpl[MAX_PATH];
+    if (!GetTempPathA(sizeof(tmpl), tmpl)) return false;
+    if (!GetTempFileNameA(tmpl, "nc_", 0, tmpl)) return false;
+    const int fd = _open(tmpl, _O_CREAT | _O_WRONLY | _O_BINARY);
     if (fd < 0) return false;
-    ssize_t wr = write(fd, payload_json.data(), payload_json.size());
+    const ssize_t wr = _write(fd, payload_json.data(), (unsigned)payload_json.size());
+    _close(fd);
+    if (wr != (ssize_t)payload_json.size()) { _unlink(tmpl); return false; }
+#else
+    char tmpl[] = "/tmp/nc_stat_XXXXXX";
+    const int fd = mkstemp(tmpl);
+    if (fd < 0) return false;
+    const ssize_t wr = write(fd, payload_json.data(), payload_json.size());
     close(fd);
-    if (wr != (ssize_t)payload_json.size()) {
-        unlink(tmpl);
-        return false;
-    }
+    if (wr != (ssize_t)payload_json.size()) { unlink(tmpl); return false; }
+#endif
 
     int rc = -1;
     std::string url = endpoint_ + "/v1/nimblechonk/events";
     std::string code = trim_ws(run_capture(
-        "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "
-        "-X POST -H 'Content-Type: application/json' "
-        "--data-binary '@" + std::string(tmpl) + "' '" + url + "' 2>/dev/null", &rc));
+        std::string("curl -sS --max-time 5 -o ") + kNullDev + " -w '%{http_code}' "
+        "-X POST -H \"Content-Type: application/json\" "
+        "--data-binary @" + std::string(tmpl) + " \"" + url + "\" 2>" + kNullDev, &rc));
+#ifdef _WIN32
+    _unlink(tmpl);
+#else
     unlink(tmpl);
+#endif
     return rc == 0 && (code == "200" || code == "201" || code == "202" || code == "204");
 }
 

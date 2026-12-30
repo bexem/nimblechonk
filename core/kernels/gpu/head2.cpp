@@ -326,7 +326,8 @@ __device__ __forceinline__ void h2c_logits_impl(const unsigned char* __restrict_
     const int r0 = blockIdx.x * R;
     const int rn = min(R, rows - r0);
     u32 e0 = 0, e1 = 0;
-    if (XP && tid < rn) { e0 = XP[r0 + tid]; e1 = XP[r0 + tid + 1]; }
+)KS"
+R"KS(    if (XP && tid < rn) { e0 = XP[r0 + tid]; e1 = XP[r0 + tid + 1]; }
     const size_t xoff = 32 * (size_t)tid;
     for (int rl = 0; rl < rn; ++rl) {
         float v0 = 0.f, v1 = 0.f, v2 = 0.f, v3 = 0.f;
@@ -576,7 +577,8 @@ extern "C" __global__ void h2c(const unsigned char* __restrict__ HP, const u32* 
 
 __device__ u64 blockmax64(u64 key, u64* sh) {
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, nw = (blockDim.x + 31) >> 5;
-    for (int o = 16; o > 0; o >>= 1) { const u64 k = __shfl_xor_sync(0xffffffffu, key, o); key = k > key ? k : key; }
+)KS"
+R"KS(    for (int o = 16; o > 0; o >>= 1) { const u64 k = __shfl_xor_sync(0xffffffffu, key, o); key = k > key ? k : key; }
     if (lane == 0) sh[warp] = key;
     __syncthreads();
     if (threadIdx.x == 0) { u64 m = 0; for (int i = 0; i < nw; ++i) m = sh[i] > m ? sh[i] : m; sh[32] = m; }

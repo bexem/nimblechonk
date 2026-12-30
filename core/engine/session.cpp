@@ -76,21 +76,71 @@ static u64 row_bytes(const Hdr& h) {
 
 // The file size a header announces, by arithmetic alone (no allocation, no loop over the announced sizes). false: the
 // sizes do not fit in 62 bits. The header fields must be within the plausibility bounds of open_checked.
+// plan_bytes: checked file-size arithmetic with a saturating 128-bit accumulator.
+// Inputs are bounded by open_checked() before this runs on the load path
+// (piece_bytes >= 4096, g_floats <= 2^40, n_gdp in [0, 65536], rows_per_chunk >= 1)
+// and sane by construction on the save path, so the u64 intermediates cannot wrap
+// before the >2^62 result check that rejects overflowing headers.
+namespace {
+struct U128Sat { unsigned long long lo = 0, hi = 0; };
+inline unsigned long long u128sat_mulhi(unsigned long long a, unsigned long long b) {
+#ifdef _MSC_VER
+    unsigned long long hi = 0;
+    _umul128(a, b, &hi);
+    return hi;
+#else
+    return (unsigned long long)(((unsigned __int128)a * b) >> 64);
+#endif
+}
+inline U128Sat u128sat_add(U128Sat a, U128Sat b) {
+    U128Sat r;
+    r.lo = a.lo + b.lo;
+    const unsigned long long carry = r.lo < a.lo ? 1 : 0;
+    unsigned long long hi = a.hi + b.hi;
+    if (hi < a.hi) hi = ~0ull;
+    hi += carry;
+    if (!hi) hi = ~0ull;
+    r.hi = hi;
+    return r;
+}
+inline U128Sat u128sat_mul_u64(U128Sat a, unsigned long long m) {
+    if (!m) return {};
+    if (a.hi && m > ~0ull / a.hi) return {~0ull, ~0ull};
+    const unsigned long long p2 = a.hi * m;
+    unsigned long long hi = u128sat_mulhi(a.lo, m) + p2;
+    if (hi < p2) hi = ~0ull;  // saturated: true value >= 2^128
+    return {a.lo * m, hi};
+}
+inline U128Sat u128sat_div_u32(U128Sat a, unsigned int d) {
+    const unsigned long long remHi = a.hi % d;
+    U128Sat r{a.lo, a.hi / d};
+    const unsigned long long cur1 = (remHi << 32) | (a.lo >> 32);
+    const unsigned long long rem1 = cur1 % d;
+    const unsigned long long cur0 = (rem1 << 32) | (a.lo & 0xffffffffull);
+    r.lo = ((cur1 / d) << 32) | (cur0 / d);
+    return r;
+}
+inline U128Sat u128sat_u64(unsigned long long v) { return {v, 0}; }
+} // namespace
 static bool plan_bytes(const Hdr& h, u64* out) {
-    typedef unsigned __int128 u128;
-    const u128 P = h.piece_bytes;
-    u128 t = HDR_BYTES;
-    auto blob = [&](u128 total, u128 count) { t += count * (total + 4 * ((total + P - 1) / P)); };
-    blob((u128)(u32)h.n_tokens * 4, 1);
-    blob(h.extra_bytes, 1);
-    blob((u128)h.g_floats * 4, (u128)(u32)h.n_gdp);
-    const u128 bpt = row_bytes(h), rpc = h.rows_per_chunk;
+    const unsigned int P = h.piece_bytes;
+    U128Sat t = u128sat_u64(HDR_BYTES);
+    auto blob = [&](U128Sat total, unsigned long long count) {
+        U128Sat term = u128sat_add(total, u128sat_mul_u64(u128sat_div_u32(u128sat_add(total, u128sat_u64(P - 1)), P), 4));
+        t = u128sat_add(t, u128sat_mul_u64(term, count));
+    };
+    blob(u128sat_u64((unsigned long long)(u32)h.n_tokens * 4ull), 1);
+    blob(u128sat_u64(h.extra_bytes), 1);
+    blob(u128sat_u64(h.g_floats * 4ull), (unsigned long long)(u32)h.n_gdp);
+    const unsigned long long bpt = row_bytes(h), rpc = h.rows_per_chunk;
     for (int c = 0; c < h.n_att; c++) {
-        const u128 rows = (u128)(u32)h.a_rows[c];
-        t += rows * bpt + 4 * ((rows + rpc - 1) / rpc);
+        const unsigned long long rows = (unsigned long long)(u32)h.a_rows[c];
+        U128Sat term = u128sat_mul_u64(u128sat_u64(rows), bpt);
+        term = u128sat_add(term, u128sat_mul_u64(u128sat_u64((rows + rpc - 1) / rpc), 4));
+        t = u128sat_add(t, term);
     }
-    if (t >> 62) return false;
-    *out = (u64)t;
+    if (t.hi || (t.lo >> 62)) return false;
+    *out = t.lo;
     return true;
 }
 

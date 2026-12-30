@@ -40,6 +40,12 @@ std::tuple<int, int, int> parse_semver_tuple(const std::string& raw) {
     return {parts[0], parts[1], parts[2]};
 }
 
+#ifdef _WIN32
+constexpr const char* kNullDev = "NUL";
+#else
+constexpr const char* kNullDev = "/dev/null";
+#endif
+
 std::string run_cmd_capture(const std::string& cmd, int* exit_code = nullptr) {
     FILE* fp = popen(cmd.c_str(), "r");
     if (!fp) {
@@ -62,7 +68,7 @@ bool apply_git_update_and_rebuild(const std::string& root_dir, std::string& err)
         err = "installation directory '" + root_dir + "' is not a git checkout";
         return false;
     }
-    std::string dirty = run_cmd_capture("git -C \"" + root_dir + "\" status --porcelain 2>/dev/null");
+    std::string dirty = run_cmd_capture("git -C \"" + root_dir + "\" status --porcelain 2>" + kNullDev);
     if (!dirty.empty()) {
         err = "working tree in '" + root_dir + "' has local modifications; commit or stash them before updating";
         return false;
@@ -99,9 +105,9 @@ UpdateCheckResult check_latest_release(const std::string& repo, int timeout_s) {
     }
     int rc = -1;
     std::string body = run_cmd_capture(
-        "curl -fsSL --max-time " + std::to_string(timeout_s) +
-        " -H 'Accept: application/vnd.github+json' -H 'User-Agent: nimblechonk' "
-        "'https://api.github.com/repos/" + repo + "/releases/latest' 2>/dev/null", &rc);
+        std::string("curl -fsSL --max-time ") + std::to_string(timeout_s) +
+        " -H \"Accept: application/vnd.github+json\" -H \"User-Agent: nimblechonk\" "
+        "\"https://api.github.com/repos/" + repo + "/releases/latest\" 2>" + kNullDev, &rc);
     if (rc != 0 || body.empty()) {
         r.error = "could not reach GitHub releases API";
         return r;

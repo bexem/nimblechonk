@@ -244,7 +244,7 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
     int srv = socket(AF_INET, SOCK_STREAM, 0);
     if (srv < 0) die("socket() failed");
     int one = 1;
-    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, (const char*)&one, sizeof(one));
     struct sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons((uint16_t)port);
@@ -286,11 +286,21 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
 
     auto handle_client = [&](int cfd) {
         int nd = 1;
-        setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &nd, sizeof(nd));
+        setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof(nd));
+        #ifdef _WIN32
+        DWORD rtv_ms = 30000;  // Winsock SO_RCVTIMEO takes milliseconds, not timeval
+        setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&rtv_ms, sizeof(rtv_ms));
+#else
         struct timeval rtv{30, 0};
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
+#endif
+        #ifdef _WIN32
+        DWORD stv_ms = 15000;
+        setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, (const char*)&stv_ms, sizeof(stv_ms));
+#else
         struct timeval stv{15, 0};
         setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof(stv));
+#endif
 
         HttpReq req;
         ReqReadStatus rstat = read_http_req(cfd, req);
@@ -925,8 +935,13 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
         });
     }
 
+    #ifdef _WIN32
+    DWORD tv_ms = 1000;
+    setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv_ms, sizeof(tv_ms));
+#else
     struct timeval tv{1, 0};
     setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
     std::thread accept_thr([&]() {
         nc_platform_unpin_thread();
         while (!stop_flag.load()) {

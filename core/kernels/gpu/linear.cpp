@@ -849,7 +849,8 @@ extern "C" __global__ void __launch_bounds__(256, MINB) ffn1(
 extern "C" __global__ void colrows(const unsigned char* __restrict__ src, unsigned char* __restrict__ dst, int rows_src, int cols_src, int lds) {
     __shared__ unsigned char t[32][33];
     const int c0 = blockIdx.x * 32, r0 = blockIdx.y * 32, tx = threadIdx.x, ty = threadIdx.y;
-    for (int i = ty; i < 32; i += 8) {
+)KS"
+R"KS(    for (int i = ty; i < 32; i += 8) {
         const int r = r0 + i, c = c0 + tx;
         if (r < rows_src && c < cols_src) t[i][tx] = src[(size_t)r * lds + c];
     }
@@ -1842,7 +1843,8 @@ __device__ void mv_q6_core(const u8* __restrict__ W, const u16* __restrict__ S, 
                 (p0.y >> 16) | ((p1.x & 0xFFu) << 16),
                 p1.x >> 8,
                 p1.y & 0xFFFFFFu,
-                (p1.y >> 24) | ((p2.x & 0xFFFFu) << 8),
+)CUDA"
+R"CUDA(                (p1.y >> 24) | ((p2.x & 0xFFFFu) << 8),
                 (p2.x >> 16) | ((p2.y & 0xFFu) << 16),
                 p2.y >> 8
             };

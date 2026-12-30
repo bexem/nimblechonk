@@ -385,6 +385,7 @@ BOOL SetProcessWorkingSetSize(HANDLE proc, SIZE_T min_ws, SIZE_T max_ws);
 BOOL GetProcessAffinityMask(HANDLE proc, DWORD_PTR* proc_mask, DWORD_PTR* sys_mask);
 DWORD_PTR SetThreadAffinityMask(HANDLE thr, DWORD_PTR mask);
 void nc_platform_unpin_thread();
+bool nc_platform_replace_file(const std::string& from, const std::string& to);
 BOOL SetThreadPriority(HANDLE thr, int prio);
 BOOL GetLogicalProcessorInformationEx(LOGICAL_PROCESSOR_RELATIONSHIP rel, PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX buf, DWORD* len);
 BOOL GlobalMemoryStatusEx(MEMORYSTATUSEX* st);

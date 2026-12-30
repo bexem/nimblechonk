@@ -394,7 +394,8 @@ __device__ __forceinline__ void sgemm(const Tile* __restrict__ tiles, const floa
     __shared__ __align__(16) float As[8 * RG][32][2];
     __shared__ int sFull;
     const Tile tl = tiles[blockIdx.y];
-    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5, n0 = blockIdx.x * 256 + lane * 8, row = warp * 2;      // group g: rows row + 16 g, + 1
+)KS"
+R"KS(    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5, n0 = blockIdx.x * 256 + lane * 8, row = warp * 2;      // group g: rows row + 16 g, + 1
     const bool bok = n0 < LATENT;
     const unsigned char* bc = (const unsigned char*)tl.rec + (u64)W2_OFF + (bok ? n0 / 2 : 0);       // codes  [HIDDEN][LATENT / 2]
     const unsigned char* bs = (const unsigned char*)tl.rec + (u64)W2S_OFF + (bok ? n0 : 0);          // scales [HIDDEN / 32][LATENT]

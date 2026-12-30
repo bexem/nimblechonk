@@ -883,7 +883,8 @@ extern "C" __global__ void __launch_bounds__(GST2) gdp_pf_scan2(const float* __r
 // ---- 3. per-head RMS norm of the gated read, in place: one warp per (token, head), as gdp_step phase 4
 extern "C" __global__ void gdp_pf_norm(float* __restrict__ y, const float* __restrict__ onorm, int n, float eps)
 {
-    const int w = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5), lane = threadIdx.x & 31;
+)CUDA"
+R"CUDA(    const int w = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (w >= n) return;
     const int h = w % GH;
     float* yo = y + (size_t)w * GDV;

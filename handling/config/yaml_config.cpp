@@ -383,7 +383,7 @@ std::string expand_yaml_string(const std::string& raw) {
     }
     // Leading ~/ or ~ expansion
     if (out == "~" || (out.size() >= 2 && out[0] == '~' && out[1] == '/')) {
-        const char* home = std::getenv("HOME");
+        const char* home = (std::getenv("HOME") ? std::getenv("HOME") : std::getenv("USERPROFILE"));
         if (home && *home) {
             out = std::string(home) + out.substr(1);
         }
@@ -497,7 +497,7 @@ bool load_yaml_config(const std::string& path, NimbleConfig& cfg, std::string* e
 }
 
 std::string find_default_config(const std::string& root_dir) {
-    const char* home = std::getenv("HOME");
+    const char* home = (std::getenv("HOME") ? std::getenv("HOME") : std::getenv("USERPROFILE"));
     std::vector<std::string> cands;
     if (home && *home) {
         cands.push_back(std::string(home) + "/.config/nimblechonk/config.yaml");

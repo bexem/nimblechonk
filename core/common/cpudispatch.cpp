@@ -1,8 +1,18 @@
 // cpudispatch.cpp — see cpudispatch.h.
 #include "cpudispatch.h"
 
+#ifdef _MSC_VER
+#include <immintrin.h>
+#include <intrin.h>
+
+static inline void nc_cpuid_count(unsigned leaf, unsigned sub, unsigned& eax, unsigned& ebx, unsigned& ecx, unsigned& edx) {
+    int i[4]; __cpuidex(i, (int)leaf, (int)sub); eax = (unsigned)i[0]; ebx = (unsigned)i[1]; ecx = (unsigned)i[2]; edx = (unsigned)i[3];
+}
+#define __cpuid_count(leaf, sub, a, b, c, d) nc_cpuid_count((leaf), (sub), (a), (b), (c), (d))
+#else
 #include <cpuid.h>
 #include <strings.h>
+#endif
 
 #include <atomic>
 #include <cstdlib>
@@ -25,7 +35,11 @@ unsigned detect_hw() {
 
     // XCR0: bits 1 (SSE), 2 (AVX) => 0x06; plus 5 (opmask), 6 (ZMM_Hi256), 7 (Hi16_ZMM) => 0xE6
     unsigned lo = 0, hi = 0;
+    #ifdef _MSC_VER
+    { const unsigned long long xv = _xgetbv(0); lo = (unsigned)xv; hi = (unsigned)(xv >> 32); }
+#else
     __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+#endif
     if ((lo & 0x06u) != 0x06u) return 0;
 
     // Leaf 7, subleaf 0: AVX2 (EBX 5), BMI2 (EBX 8); AVX-512 F (EBX 16), BW (EBX 30), VL (EBX 31), VBMI (ECX 1), VNNI (ECX 11)

@@ -342,7 +342,8 @@ __device__ __forceinline__ void ab_ctile(const uint4* __restrict__ cq, const cac
             kw[x] = w;
         }
 #pragma unroll
-        for (int c = 0; c < CKW / 4; c++) sK[CSWZ(r, part * (CKW / 4) + c, CQC)] = make_uint4(kw[4 * c], kw[4 * c + 1], kw[4 * c + 2], kw[4 * c + 3]);
+)CUDA"
+R"CUDA(        for (int c = 0; c < CKW / 4; c++) sK[CSWZ(r, part * (CKW / 4) + c, CQC)] = make_uint4(kw[4 * c], kw[4 * c + 1], kw[4 * c + 2], kw[4 * c + 3]);
         for (int o = CKP / 2; o > 0; o >>= 1) { e2 += __shfl_xor_sync(0xffffffffu, e2, o); n2 += __shfl_xor_sync(0xffffffffu, n2, o); }
         if (part == 0) { sE[r] = sqrtf(e2); sN[r] = sqrtf(n2); sS[r] = 4.0f * ks; }
     }
@@ -670,7 +671,8 @@ extern "C" __global__ void ab_pick(const unsigned* __restrict__ cntp, const uint
         __syncthreads();
     }
     const unsigned Tk = sPrefix;
-    const int rem = (int)sRem;
+)CUDA"
+R"CUDA(    const int rem = (int)sRem;
     const int per = (n + AT - 1) / AT;
     const int a = (t * per < n) ? t * per : n, b = (a + per < n) ? a + per : n;
     int ne = 0;
@@ -1014,7 +1016,8 @@ extern "C" __global__ void __launch_bounds__(256, 2) ab_part16(const float* __re
 #pragma unroll
     for (int e = 0; e < 8; e++) {
         const int jj = 4 * e + rq, jr = j0 + (jj < cnt ? jj : 0);
-        const u8* rp = K + (size_t)(srow ? srow[jr] : jr) * KVSTR;
+)CUDA"
+R"CUDA(        const u8* rp = K + (size_t)(srow ? srow[jr] : jr) * KVSTR;
         kw[e] = *(const unsigned*)(rp + 4 * ch);
         vw[e] = *(const unsigned*)(rp + HD4 + 4 * ch);
         sw[e] = *(const unsigned*)(rp + 2 * HD4) >> (8 * (ch >> 5));

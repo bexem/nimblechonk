@@ -42,7 +42,13 @@ struct Buf {                                                 // 4 KiB aligned
     u8* p;
     explicit Buf(size_t n) : p((u8*)aligned_alloc(4096, (n + 4095) & ~(size_t)4095)) {}
     Buf(Buf&& o) noexcept : p(o.p) { o.p = nullptr; }
-    ~Buf() { free(p); }
+    ~Buf() {
+#ifdef _WIN32
+        _aligned_free(p);  // pairs with _aligned_malloc (aligned_alloc shim); plain free() fast-fails in ucrtbase
+#else
+        free(p);
+#endif
+    }
 };
 
 struct Kernel { const char* name; const ek::AltKernel* ak; };
@@ -280,12 +286,30 @@ static int run_file(const std::string& path, int n) {
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
+#ifdef _WIN32
+    // No fork on Windows: run the exact-arithmetic pass first in a spawned copy of this process
+    // (NC_TCOMPACT_CHILD stops recursion; NC_EXACT_W1=1 reaches it through the environment).
+    int child_rc = 0;
+    if (!std::getenv("NC_TCOMPACT_CHILD")) {
+        _putenv_s("NC_EXACT_W1", "1");
+        _putenv_s("NC_TCOMPACT_CHILD", "1");
+        child_rc = _spawnv(_P_WAIT, argv[0], argv);
+        if (child_rc < 0) { perror("spawn"); return 1; }
+    }
+    if (std::getenv("NC_TCOMPACT_CHILD")) g_exact = true; else unsetenv("NC_EXACT_W1");
+    const pid_t child = -1;
+#else
     const pid_t child = fork();                              // before any thread exists
     if (child < 0) { perror("fork"); return 1; }
     if (!child) { g_exact = true; setenv("NC_EXACT_W1", "1", 1); } else unsetenv("NC_EXACT_W1");
+#endif
     int rc = 0;
     if (argc >= 3 && !strcmp(argv[1], "--file")) {
+        #ifndef _WIN32
         if (!g_exact) waitpid(child, &rc, 0);                // the timings need a quiet machine
+#else
+        if (!g_exact) rc = child_rc;  // exact pass already ran (spawned above)
+#endif
         rc = run_file(argv[2], argc > 3 ? std::max(10, atoi(argv[3])) : 16) || rc;
     } else {
         ek::Pool::Options po;
@@ -296,7 +320,11 @@ int main(int argc, char** argv) {
         test_synthetic(pool);
         rc = g_fail != 0;
         int crc = 0;
+#ifndef _WIN32
         if (!g_exact) { waitpid(child, &crc, 0); rc = rc || crc; }
+#else
+        if (!g_exact) rc = rc || child_rc;
+#endif
     }
     if (g_exact) { fflush(stdout); _exit(rc ? 1 : 0); }
     printf("%s\n", rc ? "FAILED" : "OK");

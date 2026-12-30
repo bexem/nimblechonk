@@ -415,7 +415,8 @@ extern "C" __global__ void __launch_bounds__(1024) attn_part_wide(const float* _
     __syncthreads();
 
     // ---- block-local softmax pieces: one warp per head
-    float* P = part + ((size_t)i * NBLKMAX + c) * PSTR;
+)CUDA"
+R"CUDA(    float* P = part + ((size_t)i * NBLKMAX + c) * PSTR;
     for (int h = warp; h < NH; h += 32) {
         float m = -3.0e38f;
         for (int jj = lane; jj < cnt; jj += 32) m = fmaxf(m, sLg[h * JMAX + jj]);
@@ -759,7 +760,8 @@ extern "C" __global__ void attn_sel_hist(const float* __restrict__ score, unsign
     }
     __syncthreads();
     unsigned* Ho = H + (size_t)(level - 1) * NB;
-    for (int b = t; b < NB; b += AT) { const unsigned v = sH[b]; if (v) atomicAdd(&Ho[b], v); }
+)CUDA"
+R"CUDA(    for (int b = t; b < NB; b += AT) { const unsigned v = sH[b]; if (v) atomicAdd(&Ho[b], v); }
 }
 
 extern "C" __global__ void attn_sel_count(const float* __restrict__ score, const unsigned* __restrict__ hist, unsigned* __restrict__ st,

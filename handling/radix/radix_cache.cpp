@@ -1,6 +1,7 @@
 // radix_cache.cpp — Multi-Branch Compressed-Edge Radix Trie + Message-Level Continuation +
 // Turn-Level Rewind + Identity-Checked Ancestor-Superseding NVMe Spillover.
 #include "radix/radix_cache.h"
+#include "windows.h"
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@ namespace nc {
 namespace {
 
 constexpr char kDiskIndexMagic[8] = {'N', 'C', 'R', 'X', 'I', 'D', 'X', '1'};
+
 
 u64 hash_token_ids(const std::vector<int>& ids) {
     u64 h = 0xCBF29CE484222325ull;
@@ -623,7 +625,7 @@ void RadixCache::save_disk_index() const {
     ofs.flush();
     ofs.close();
     if (ofs) {
-        (void)rename(tmp.c_str(), dst.c_str());
+        (void)nc_platform_replace_file(tmp, dst);
     } else {
         (void)unlink(tmp.c_str());
     }
@@ -668,7 +670,7 @@ void RadixCache::save_disk_index() const {
         }
         cfs.flush();
         cfs.close();
-        if (cfs) (void)rename(ctmp.c_str(), cdst.c_str());
+        if (cfs) (void)nc_platform_replace_file(ctmp, cdst);
         else (void)unlink(ctmp.c_str());
     }
 }
