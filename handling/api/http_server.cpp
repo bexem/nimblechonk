@@ -506,9 +506,36 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
                     }
                 }
 
-                int max_tool_started = -1;
-                auto send_deltas = [&](const std::vector<OutputParser::Delta>& deltas) {
-                    if (!stream || !client_ok || deltas.empty()) return;
+                int pending_tool_idx = -1;
+                std::string pending_tool_name;
+                auto append_chunk = [&](std::string& wire, const std::string& delta_json) {
+                    if (delta_json.empty()) return;
+                    wire += "data: {\"id\":\"" + cid + "\",\"object\":\"chat.completion.chunk\",\"created\":" +
+                            std::to_string(created) + ",\"model\":\"" + json_escape(model_name) +
+                            "\",\"choices\":[{\"index\":0,\"delta\":" + delta_json + ",\"finish_reason\":null}]}\n\n";
+                };
+                auto flush_pending_tool = [&](std::string& wire, bool empty_args_fallback) {
+                    if (pending_tool_idx < 0) return;
+                    size_t a = 0, b = pending_tool_name.size();
+                    while (a < b && (pending_tool_name[a] == ' ' || pending_tool_name[a] == '\t' ||
+                                     pending_tool_name[a] == '\n' || pending_tool_name[a] == '\r')) a++;
+                    while (b > a && (pending_tool_name[b - 1] == ' ' || pending_tool_name[b - 1] == '\t' ||
+                                     pending_tool_name[b - 1] == '\n' || pending_tool_name[b - 1] == '\r')) b--;
+                    std::string full_name = pending_tool_name.substr(a, b - a);
+                    if (!full_name.empty()) {
+                        const char* init_args = empty_args_fallback ? "{}" : "";
+                        std::string delta_json = "{\"tool_calls\":[{\"index\":" + std::to_string(pending_tool_idx) +
+                                                 ",\"id\":\"call_" + cid + "_" + std::to_string(pending_tool_idx) +
+                                                 "\",\"type\":\"function\",\"function\":{\"name\":\"" +
+                                                 json_escape(full_name) + "\",\"arguments\":\"" + init_args + "\"}}]}";
+                        append_chunk(wire, delta_json);
+                    }
+                    pending_tool_idx = -1;
+                    pending_tool_name.clear();
+                };
+                auto send_deltas = [&](const std::vector<OutputParser::Delta>& deltas, bool flush_final = false) {
+                    if (!stream || !client_ok) return;
+                    if (deltas.empty() && !(flush_final && pending_tool_idx >= 0)) return;
                     std::vector<OutputParser::Delta> coalesced;
                     coalesced.reserve(deltas.size());
                     for (const auto& d : deltas) {
@@ -518,6 +545,7 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
                             coalesced.back().tool_index == d.tool_index &&
                             (d.channel == OutputParser::CONTENT ||
                              d.channel == OutputParser::REASONING ||
+                             d.channel == OutputParser::TOOL_NAME ||
                              d.channel == OutputParser::TOOL_ARGS)) {
                             coalesced.back().text += d.text;
                         } else {
@@ -525,32 +553,33 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
                         }
                     }
                     std::string wire;
-                    wire.reserve(256 * coalesced.size());
+                    wire.reserve(256 * (coalesced.size() + 1));
                     for (const auto& d : coalesced) {
+                        if (d.channel == OutputParser::TOOL_NAME) {
+                            if (pending_tool_idx >= 0 && d.tool_index != pending_tool_idx) {
+                                flush_pending_tool(wire, true);
+                            }
+                            pending_tool_idx = d.tool_index;
+                            pending_tool_name += d.text;
+                            continue;
+                        }
+                        if (pending_tool_idx >= 0) {
+                            // OpenAI streaming clients expect the complete function.name in one opening chunk.
+                            flush_pending_tool(wire, d.channel != OutputParser::TOOL_ARGS || d.tool_index != pending_tool_idx);
+                        }
                         std::string delta_json;
                         if (d.channel == OutputParser::REASONING) {
                             delta_json = "{\"reasoning_content\":\"" + json_escape(d.text) + "\"}";
                         } else if (d.channel == OutputParser::CONTENT) {
                             delta_json = "{\"content\":\"" + json_escape(d.text) + "\"}";
-                        } else if (d.channel == OutputParser::TOOL_NAME) {
-                            if (d.tool_index > max_tool_started) {
-                                max_tool_started = d.tool_index;
-                                delta_json = "{\"tool_calls\":[{\"index\":" + std::to_string(d.tool_index) +
-                                             ",\"id\":\"call_" + cid + "_" + std::to_string(d.tool_index) +
-                                             "\",\"type\":\"function\",\"function\":{\"name\":\"" + json_escape(d.text) + "\",\"arguments\":\"\"}}]}";
-                            } else {
-                                delta_json = "{\"tool_calls\":[{\"index\":" + std::to_string(d.tool_index) +
-                                             ",\"function\":{\"name\":\"" + json_escape(d.text) + "\"}}]}";
-                            }
                         } else if (d.channel == OutputParser::TOOL_ARGS) {
                             delta_json = "{\"tool_calls\":[{\"index\":" + std::to_string(d.tool_index) +
                                          ",\"function\":{\"arguments\":\"" + json_escape(d.text) + "\"}}]}";
                         }
-                        if (!delta_json.empty()) {
-                            wire += "data: {\"id\":\"" + cid + "\",\"object\":\"chat.completion.chunk\",\"created\":" +
-                                    std::to_string(created) + ",\"model\":\"" + json_escape(model_name) +
-                                    "\",\"choices\":[{\"index\":0,\"delta\":" + delta_json + ",\"finish_reason\":null}]}\n\n";
-                        }
+                        append_chunk(wire, delta_json);
+                    }
+                    if (flush_final && pending_tool_idx >= 0) {
+                        flush_pending_tool(wire, true);
                     }
                     if (!wire.empty() && !send_str(cfd, wire)) client_ok = false;
                 };
@@ -612,7 +641,7 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
                         safe_tail.push_back(std::move(fd));
                     }
                 }
-                send_deltas(safe_tail);
+                send_deltas(safe_tail, /*flush_final=*/true);
                 auto parsed = parser.result();
                 if (!stops.empty()) parsed.content = acc_content;
                 std::string fr = !parsed.tool_calls.empty() ? "tool_calls" : (stop_filter.hit ? "stop" : res.finish_reason);
