@@ -44,6 +44,11 @@ build-win\nimblechonk.exe serve   :: OpenAI API + console on http://127.0.0.1:40
 Set `server.host: "0.0.0.0"` and add a Windows Firewall inbound rule for TCP
 4001 if you serve other machines on your LAN.
 
+Under WDDM, `cuMemGetInfo` reports 0 free while several GB of the card are
+still free. Once the NVML physical rule is open, the engine reads free VRAM
+from NVML instead, so the fast layer-major prefill pass keeps working with
+the default config.
+
 ## Known limitations
 
 - `tests/t_compact.cpp` is excluded on Windows for now: the binary fast-fails
@@ -57,6 +62,3 @@ Set `server.host: "0.0.0.0"` and add a Windows Firewall inbound rule for TCP
 - `tool_choice` in chat completions is not implemented yet (the field is
   ignored); ordinary tool calling (including streaming and parallel calls)
   works.
-- The layer-major ingest fast path needs free VRAM for its scratch buffers;
-  if prefill is unexpectedly slow, raise `memory.vram_reserve_hard_mb`
-  (e.g. 2500) so the expert slab leaves headroom instead of filling the card.

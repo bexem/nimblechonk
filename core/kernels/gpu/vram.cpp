@@ -99,7 +99,7 @@ size_t vram_free() {
 
 bool vram_low() {
     std::lock_guard<std::mutex> g(g_mu);
-    if (g_lost) { g_lost = false; return mem_free() < g_reserve; }
+    if (g_lost) { g_lost = false; return mem_free_cuda() < g_reserve; }
     if (!g_on || g_budget) return false;
     const double t = now_ms();
     if (t - g_tick < 250.0) return false;

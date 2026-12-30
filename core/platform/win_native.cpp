@@ -76,13 +76,14 @@ double nc_platform_loadavg_1m() {
         return (static_cast<unsigned long long>(f->dwHighDateTime) << 32) | f->dwLowDateTime;
     };
     if (!have) { idle = i2; kern = k2; user = u2; have = true; return 0.0; }
-    const unsigned long long busyNow = toull(&k2) + toull(&u2);
-    const unsigned long long busyPrev = toull(&kern) + toull(&user);
-    const unsigned long long totalNow = busyNow - toull(&i2);
-    const unsigned long long totalPrev = busyPrev - toull(&idle);
+    // GetSystemTimes: lpKernelTime INCLUDES lpIdleTime, so busy = (kernel - idle) + user.
+    const unsigned long long totalNow = toull(&k2) + toull(&u2);
+    const unsigned long long totalPrev = toull(&kern) + toull(&user);
+    const unsigned long long idleNow = toull(&i2), idlePrev = toull(&idle);
     idle = i2; kern = k2; user = u2;
-    const unsigned long long dtBusy = busyNow - busyPrev;
     const unsigned long long dtTotal = totalNow - totalPrev;
+    const unsigned long long dtIdle = idleNow - idlePrev;
+    const unsigned long long dtBusy = dtTotal > dtIdle ? dtTotal - dtIdle : 0;
     if (!dtTotal) return 0.0;
     SYSTEM_INFO si{};
     GetSystemInfo(&si);

@@ -50,6 +50,7 @@ bool is_device_lost_error(int code);
 void set_device_lost_handler(DeviceLostFn f);
 
 size_t mem_free();
+size_t mem_free_cuda();   // cuMemGetInfo free, without the Windows physical-rule override
 size_t mem_total();
 std::string pci_bus_id();           // of the CUDA device, "" = unknown
 u64 device_bytes();                 // device memory this process holds through alloc() and vmm_commit()

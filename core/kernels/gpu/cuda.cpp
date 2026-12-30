@@ -1,5 +1,6 @@
 #include "cuda.h"
 #include "graph.h"
+#include "vram.h"
 #include <windows.h>
 #include <immintrin.h>
 #include <type_traits>
@@ -303,7 +304,16 @@ void use_context() {
 }
 const char* device_name() { return g_name; }
 int arch() { return g_cc; }
-size_t mem_free() { size_t f = 0, t = 0; CK(cuMemGetInfo_v2(&f, &t)); return f; }
+size_t mem_free_cuda() { size_t f = 0, t = 0; CK(cuMemGetInfo_v2(&f, &t)); return f; }
+size_t mem_free() {
+#ifdef _WIN32
+    // WDDM reports 0 free long before the card is full (measured on a 16 GB RTX 5080: reads 0 with 3.6 GB
+    // physically free, and stays 0 while cuMemAlloc keeps succeeding). Once the physical rule (NVML) is open,
+    // report the physically free VRAM instead so the pass's plan and allocation checks see the real headroom.
+    if (const size_t phys = vram_phys_free(); phys > 0) return phys;
+#endif
+    return mem_free_cuda();
+}
 size_t mem_total() { return g_total; }
 
 std::string pci_bus_id() {
