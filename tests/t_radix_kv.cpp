@@ -2,6 +2,8 @@
 //   1. GPU attn_compact_window (FP32 & FP8, non-overlapping & overlapping sink+tail)
 //   2. YAML config parsing & dumping for kv_window, kv_sink, vram_reserve_soft_mb, dense_fp8, mtp_spec
 //   3. Multi-branch Radix Trie structural tests via public snapshot/eviction/edge invariants
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +15,8 @@
 #include "kernels/gpu/attn.h"
 #include "kernels/gpu/cuda.h"
 #include "radix/radix_cache.h"
+#include "telemetry/reporter.h"
+#include "update/updater.h"
 #include "vision/img_decode.h"
 
 using namespace nc;
@@ -170,6 +174,61 @@ static void test_handling_and_radix_helpers() {
               "vision::parse_data_url: decodes valid base64 data URI");
         check(!vision::parse_data_url("https://example.com/a.png", mime, bytes, &err),
               "vision::parse_data_url: rejects non-data URLs cleanly");
+    }
+
+    // 4. Telemetry installation ID, overwrite reset, spool persistence, and semver comparison
+    {
+        std::string tmp_id = "/tmp/nc_test_iid_" + std::to_string(getpid());
+        std::string tmp_spool = "/tmp/nc_test_spool_" + std::to_string(getpid()) + ".json";
+        remove(tmp_id.c_str());
+        remove(tmp_spool.c_str());
+
+        std::string id1 = load_or_create_installation_id(tmp_id);
+        std::string id1_again = load_or_create_installation_id(tmp_id);
+        check(valid_installation_id(id1) && id1 == id1_again,
+              "telemetry: 48-hex installation_id created and persisted");
+
+        std::string id2 = reset_installation_id(tmp_id);
+        std::string id2_read = load_or_create_installation_id(tmp_id);
+        check(valid_installation_id(id2) && id2 != id1 && id2 == id2_read,
+              "telemetry: reset_installation_id strictly overwrites without appending");
+
+        NimbleConfig tcfg;
+        tcfg.telemetry.id_path = tmp_id;
+        tcfg.telemetry.spool_path = tmp_spool;
+        tcfg.telemetry.offline = true;
+        tcfg.telemetry.extended = false;
+        TelemetryHardwareInfo hw;
+        hw.gpu_name = "RTX 5070 Ti";
+        hw.model_name = "mistral-5-nano-heretic-mxfp4";
+        {
+            StatsReporter rep;
+            rep.init(tcfg, "", hw);
+            rep.record_generation(1234, 185.5, 3450.0);
+            rep.record_error("parse_error");
+            std::string basic_json = rep.build_payload_json(utc_day_string());
+            check(basic_json.find("\"tokens\":1234") != std::string::npos &&
+                  basic_json.find("\"extended\"") == std::string::npos,
+                  "telemetry: basic payload contains tokens and omits extended");
+            check(rep.flush_pending(true) == 0, "telemetry: --offline suppresses network flush");
+        }
+        {
+            tcfg.telemetry.extended = true;
+            StatsReporter rep2;
+            rep2.init(tcfg, "", hw);
+            std::string ext_json = rep2.build_payload_json(utc_day_string());
+            check(ext_json.find("\"tokens\":1234") != std::string::npos &&
+                  ext_json.find("\"extended\"") != std::string::npos &&
+                  ext_json.find("\"parse_error\":1") != std::string::npos,
+                  "telemetry: spool reloads across restarts and includes extended when opted in");
+        }
+        remove(tmp_id.c_str());
+        remove(tmp_spool.c_str());
+
+        check(compare_semver("1.2.3", "1.2.4") < 0 &&
+              compare_semver("v1.2.3", "1.2.3") == 0 &&
+              compare_semver("1.3.0", "v1.2.9") > 0,
+              "updater: compare_semver handles v-prefix and major/minor/patch");
     }
 }
 

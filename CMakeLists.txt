@@ -31,6 +31,19 @@ if(NOT NC_GIT_COMMIT)
     set(NC_GIT_COMMIT "linux")
 endif()
 
+execute_process(
+    COMMAND git status --porcelain
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    OUTPUT_VARIABLE NC_GIT_STATUS
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(NC_GIT_STATUS)
+    set(NC_GIT_DIRTY 1)
+else()
+    set(NC_GIT_DIRTY 0)
+endif()
+
 # Common compiler flags
 set(NC_COMMON_FLAGS
     -O3
@@ -39,7 +52,8 @@ set(NC_COMMON_FLAGS
     -Wno-unknown-pragmas
     -Wno-sign-compare
     -DNC_COMMIT="${NC_GIT_COMMIT}"
-    -DNC_BUILD_TIME="2026-12-29"
+    -DNC_DIRTY=${NC_GIT_DIRTY}
+    -DNC_BUILD_TIME="2026-12-30"
     -include ${CMAKE_SOURCE_DIR}/core/platform/crt_compat.h
 )
 
@@ -103,6 +117,8 @@ set(NC_HANDLING_SRCS
     handling/radix/radix_cache.cpp
     handling/tokenizer/tekken.cpp
     handling/tokenizer/chat.cpp
+    handling/telemetry/reporter.cpp
+    handling/update/updater.cpp
     handling/api/telemetry.cpp
     handling/api/http_proto.cpp
     handling/api/runtime.cpp

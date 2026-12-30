@@ -101,3 +101,13 @@ server:
   port: 4001
   default_max_tokens: 8192
   web_dir: "handling/web-svelte/build"
+
+updates:
+  auto_update: false           # Prompted during install.sh ("Auto update (recommended)? [Y/n]")
+  check_on_startup: true       # Non-blocking check on startup (skipped under --offline)
+  repo: "hamb1y/nimblechonk"
+
+telemetry:
+  offline: false               # true or --offline disables all outbound telemetry & update checks
+  extended: false              # Opt-in extended telemetry (version, hardware, speeds, sanitized errors, public fork)
+  endpoint: ""                 # Optional hamb1y/stats collector origin (or NIMBLECHONK_STATS_URL env var)

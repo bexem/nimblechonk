@@ -22,8 +22,10 @@
 #include <thread>
 #include <vector>
 
+#include "common/cpudispatch.h"
 #include "common/version.h"
 #include "load/json.h"
+#include "telemetry/reporter.h"
 
 namespace nc {
 namespace {
@@ -218,6 +220,26 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
         tele.port = port;
     }
     rt.update_telemetry(tele);
+
+    StatsReporter reporter;
+    {
+        TelemetryHardwareInfo hw;
+        std::lock_guard<std::mutex> lk(tele.mu);
+        hw.gpu_name = tele.device_name;
+        hw.gpu_arch = tele.gpu_arch;
+        hw.cpu_isa = cpu_use_avx512_bf16() ? "avx512_bf16"
+                   : (cpu_use_avx512() ? "avx512"
+                   : (cpu_use_avxvnni() ? "avxvnni" : "avx2"));
+        hw.vram_total_gb = tele.vram_total_gb;
+        hw.vram_slab_gb = tele.vram_slab_gb;
+        hw.ram_total_gb = (double)sysconf(_SC_PHYS_PAGES) * (double)sysconf(_SC_PAGESIZE) / (1024.0 * 1024.0 * 1024.0);
+        hw.ram_arena_gib = tele.ram_arena_gb;
+        hw.cpu_cores = tele.phys_cores_total;
+        hw.cpu_threads = tele.phys_cores_used;
+        hw.model_name = model_name;
+        reporter.init(cfg, root_dir, hw);
+    }
+    reporter.start_scheduler();
 
     int srv = socket(AF_INET, SOCK_STREAM, 0);
     if (srv < 0) die("socket() failed");
@@ -473,6 +495,7 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
                     parse_err = "invalid JSON";
                 }
                 if (!parse_err.empty()) {
+                    reporter.record_error("parse_error");
                     send_http_json(cfd, 400, "Bad Request", "{\"error\":{\"message\":\"" + json_escape(parse_err) + "\"}}");
                     close(cfd);
                     return;
@@ -697,6 +720,8 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
                 rt.update_telemetry(tele);
 
                 double gen_tps = res.t_gen > 0 ? res.n_gen / res.t_gen : 0.0;
+                double pre_tps = res.t_prefill > 0 ? (res.n_prompt - res.n_cached) / res.t_prefill : 0.0;
+                reporter.record_generation((uint64_t)std::max(0, res.n_gen), gen_tps, pre_tps);
                 server_log("[%s] %s prompt=%d (cached=%d) gen=%d in %.2fs = %.1f tok/s | %s",
                            cid.c_str(), res.cache_mode.c_str(), res.n_prompt, res.n_cached,
                            res.n_gen, res.t_gen, gen_tps,
@@ -740,6 +765,7 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
                     parse_err = "invalid JSON";
                 }
                 if (!parse_err.empty()) {
+                    reporter.record_error("parse_error");
                     send_http_json(cfd, 400, "Bad Request", "{\"error\":{\"message\":\"" + json_escape(parse_err) + "\"}}");
                     close(cfd);
                     return;
@@ -846,6 +872,8 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
                 rt.update_telemetry(tele);
 
                 double gen_tps = res.t_gen > 0 ? res.n_gen / res.t_gen : 0.0;
+                double pre_tps = res.t_prefill > 0 ? (res.n_prompt - res.n_cached) / res.t_prefill : 0.0;
+                reporter.record_generation((uint64_t)std::max(0, res.n_gen), gen_tps, pre_tps);
                 server_log("[%s] %s prompt=%d (cached=%d) gen=%d in %.2fs = %.1f tok/s | %s",
                            cid.c_str(), res.cache_mode.c_str(), res.n_prompt, res.n_cached,
                            res.n_gen, res.t_gen, gen_tps,
@@ -968,6 +996,7 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
         if (w.joinable()) w.join();
     }
     close(srv);
+    reporter.stop();
     rt.save_usage();
     g_tele = nullptr;
     fprintf(stderr, "NimbleChonk server stopped cleanly.\n");

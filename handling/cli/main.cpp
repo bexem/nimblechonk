@@ -16,6 +16,8 @@
 #include "common/version.h"
 #include "config/yaml_config.h"
 #include "kernels/gpu/graph.h"
+#include "telemetry/reporter.h"
+#include "update/updater.h"
 #include "vision/img_decode.h"
 
 using namespace nc;
@@ -25,6 +27,7 @@ static void on_signal(int) { g_stop.store(true); }
 
 struct CliArgs {
     std::string cmd;
+    std::vector<std::string> pos;
     std::map<std::string, std::string> kv;
     bool has(const char* k) const { return kv.find(k) != kv.end(); }
     std::string str(const char* k, const std::string& def = "") const {
@@ -63,6 +66,8 @@ static CliArgs parse_cli(int argc, char** argv) {
             } else {
                 a.kv[key] = "on";
             }
+        } else {
+            a.pos.push_back(arg);
         }
     }
     return a;
@@ -344,12 +349,67 @@ int main(int argc, char** argv) {
         fputs(dump_yaml_config(cfg, cfg_src.empty() ? "built-in defaults" : cfg_src).c_str(), stdout);
         return 0;
     }
+    if (a.cmd == "update") {
+        return cmd_update(cfg, root_d, a.flag("check", false), a.flag("yes", false));
+    }
+    if (a.cmd == "telemetry") {
+        std::string sub = a.pos.empty() ? "show" : a.pos[0];
+        if (sub == "show" || sub == "status") {
+            StatsReporter rep;
+            TelemetryHardwareInfo hw;
+            hw.model_name = cfg.model.name;
+            rep.init(cfg, root_d, hw);
+            fputs(rep.describe_status().c_str(), stdout);
+            return 0;
+        }
+        if (sub == "reset-id") {
+            std::string p = expand_yaml_string(cfg.telemetry.id_path);
+            std::string nid = reset_installation_id(p);
+            printf("Installation ID reset (%s): %s\n", p.c_str(), nid.c_str());
+            return 0;
+        }
+        if (sub == "extended") {
+            std::string val = a.pos.size() >= 2 ? a.pos[1] : "";
+            if (val != "on" && val != "off" && val != "true" && val != "false") {
+                fprintf(stderr, "Usage: nimblechonk telemetry extended on|off\n");
+                return 1;
+            }
+            bool en = (val == "on" || val == "true");
+            std::string target_cfg = cfg_src.empty() ? expand_yaml_string("~/.config/nimblechonk/config.yaml") : cfg_src;
+            std::string cmd = "python3 -c 'import pathlib,re,sys; p=pathlib.Path(sys.argv[1]); "
+                              "p.parent.mkdir(parents=True,exist_ok=True); "
+                              "txt=p.read_text() if p.exists() else \"\"; "
+                              "v=sys.argv[2]; "
+                              "lines=txt.splitlines(keepends=True); out=[]; in_t=False; done=False; "
+                              "\nfor l in lines:\n"
+                              "  st=l.strip()\n"
+                              "  if st and not st.startswith(\"#\") and not l.startswith(\" \"): in_t=(st==\"telemetry:\")\n"
+                              "  if in_t and re.match(r\"^\\s+extended\\s*:\", l): out.append(f\"  extended: {v}\\n\"); done=True; continue\n"
+                              "  out.append(l)\n"
+                              "if not done:\n"
+                              "  if not any(l.strip()==\"telemetry:\" for l in out): out.append(\"\\ntelemetry:\\n\")\n"
+                              "  out.append(f\"  extended: {v}\\n\")\n"
+                              "p.write_text(\"\".join(out))' \"" + target_cfg + "\" " + (en ? "true" : "false");
+            if (system(cmd.c_str()) != 0) {
+                fprintf(stderr, "error: failed to update %s\n", target_cfg.c_str());
+                return 1;
+            }
+            printf("Extended telemetry %s in %s\n", en ? "enabled" : "disabled", target_cfg.c_str());
+            return 0;
+        }
+        fprintf(stderr, "Usage: nimblechonk telemetry [show | reset-id | extended on|off]\n");
+        return 1;
+    }
     if (a.cmd == "serve") {
+        maybe_handle_startup_update(cfg, root_d, argc, argv);
         Runtime rt;
         rt.init(cfg, exe_d, root_d, &g_stop);
         return run_http_server(rt, cfg, root_d, g_stop);
     }
-    if (a.cmd == "run") return cmd_run(a, cfg, exe_d, root_d);
+    if (a.cmd == "run") {
+        maybe_handle_startup_update(cfg, root_d, argc, argv);
+        return cmd_run(a, cfg, exe_d, root_d);
+    }
     if (a.cmd == "bench") return cmd_bench(a, cfg, exe_d, root_d);
     if (a.cmd == "sweep") return cmd_sweep(a, cfg, exe_d, root_d);
     if (a.cmd == "topics-build") {
@@ -370,8 +430,11 @@ int main(int argc, char** argv) {
             "  nimblechonk bench        [--config FILE] [--ckpt DIR] [--tokens N] [--repeat R]\n"
             "  nimblechonk sweep        [--config FILE] [--ckpt DIR] [--tokens N]\n"
             "  nimblechonk topics-build [--traces FILE] [--base FILE] [--out FILE] [--clusters 64]\n"
+            "  nimblechonk update       [--check] [--yes]\n"
+            "  nimblechonk telemetry    [show | reset-id | extended on|off]\n"
             "  nimblechonk config       [--config FILE] [overrides...]\n"
             "Common overrides:\n"
+            "  --offline  --auto-update on|off  --no-auto-update  --extended-telemetry on|off\n"
             "  --ram-gb G (24.0)  --ram-reserve-hard-gib G (3.0)  --ram-reserve-soft-gib G (4.0)\n"
             "  --vram-gb G (0=auto)  --vram-reserve-hard-mb M (300)  --vram-reserve-soft-mb M (512)\n"
             "  --cpu-hard-cap-pct P (90)  --cpu-soft-cap-pct P (80)  --rt-io-thread on|off\n"

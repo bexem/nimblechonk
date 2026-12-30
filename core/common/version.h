@@ -7,7 +7,7 @@
 #pragma once
 #include <string>
 
-#define NC_VERSION "1.2.1"
+#define NC_VERSION "1.2.3"
 #ifndef NC_COMMIT
 #define NC_COMMIT "unknown"
 #endif

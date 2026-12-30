@@ -41,6 +41,8 @@ BUILD_FASTFILES=0
 BUILD_JOBS=6
 MODELS_ARG=""
 ACTIVE_ARG=""
+AUTO_UPDATE_ARG=""
+EXTENDED_TELEM_ARG=""
 MODELS_DIR="${NC_MODELS_DIR:-$HOME/models}"
 
 # Model catalog: key | display_label | hf_repo | dir_name | config_model_name | size_note
@@ -87,6 +89,8 @@ while [[ $# -gt 0 ]]; do
     --models)     MODELS_ARG="${2:-}"; shift 2 ;;
     --active)     ACTIVE_ARG="${2:-}"; shift 2 ;;
     --models-dir) MODELS_DIR="${2:-$HOME/models}"; shift 2 ;;
+    --auto-update) AUTO_UPDATE_ARG="${2:-}"; shift 2 ;;
+    --extended-telemetry) EXTENDED_TELEM_ARG="${2:-}"; shift 2 ;;
     --setup-pi)   SETUP_PI=1; shift ;;
     --tune)       RUN_TUNE=1; shift ;;
     --fastfiles)  BUILD_FASTFILES=1; shift ;;
@@ -102,6 +106,8 @@ Options:
   --models LIST     Models to download (comma-separated keys or numbers: 1|base, 2|heretic, 3|3bpw, all, or skip)
   --active MODEL    Set active model in config.yaml (1|base, 2|heretic, 3|3bpw)
   --models-dir DIR  Directory where models are stored (default: ~/models)
+  --auto-update VAL Enable or disable startup auto-updates (yes|no)
+  --extended-telemetry VAL Enable or disable opt-in extended telemetry (yes|no)
   --setup-pi        Configure Pi coding agent (~/.pi/agent/models.json) for http://127.0.0.1:4001/v1
   --tune            Apply safe Linux low-latency limits, performance governor, and IRQ steering (sudo)
   --fastfiles       Build compact AVX-512 experts2.ncx arena into data/ (requires ~95 GB temp space)
@@ -216,6 +222,51 @@ if not set_ckpt or not set_name:
     if not set_name:
         prefix.append(f'  name: "{name_val}"\n')
     out = prefix + out
+
+cfg_path.write_text("".join(out))
+PY
+}
+
+update_yaml_bool_setting() {
+  local cfg_file="$1"
+  local section="$2"
+  local key="$3"
+  local val="$4"
+  python3 - "$cfg_file" "$section" "$key" "$val" <<'PY'
+import pathlib, re, sys
+
+cfg_path = pathlib.Path(sys.argv[1])
+section = sys.argv[2]
+key = sys.argv[3]
+val = sys.argv[4]
+lines = cfg_path.read_text().splitlines(keepends=True) if cfg_path.exists() else []
+
+in_sec = False
+seen_sec = False
+replaced = False
+out = []
+for line in lines:
+    stripped = line.strip()
+    if stripped and not stripped.startswith("#") and not line.startswith(" "):
+        if in_sec and not replaced:
+            out.append(f"  {key}: {val}\n")
+            replaced = True
+        in_sec = (stripped == f"{section}:")
+        if in_sec:
+            seen_sec = True
+    if in_sec and re.match(rf"^\s+{re.escape(key)}\s*:", line):
+        out.append(f"  {key}: {val}\n")
+        replaced = True
+        continue
+    out.append(line)
+
+if in_sec and not replaced:
+    out.append(f"  {key}: {val}\n")
+    replaced = True
+if not seen_sec:
+    if out and not out[-1].endswith("\n"):
+        out[-1] += "\n"
+    out.append(f"\n{section}:\n  {key}: {val}\n")
 
 cfg_path.write_text("".join(out))
 PY
@@ -480,6 +531,75 @@ providers["nimblechonk"] = {
 p.write_text(json.dumps(data, indent=2) + "\n")
 print(f"  [ok] Updated {p}")
 PY
+fi
+
+echo ""
+# ------------------------------------------------------------------------------
+# Installation ID + Auto-Update & Extended Telemetry Setup
+# ------------------------------------------------------------------------------
+IID_PATH="$CFG_DIR/installation_id"
+if [[ ! -s "$IID_PATH" ]]; then
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 24 > "$IID_PATH"
+  else
+    python3 -c 'import secrets; print(secrets.token_hex(24))' > "$IID_PATH"
+  fi
+  chmod 600 "$IID_PATH" 2>/dev/null || true
+fi
+
+AUTO_UPDATE_VAL=""
+if [[ -n "$AUTO_UPDATE_ARG" ]]; then
+  case "${AUTO_UPDATE_ARG,,}" in
+    y|yes|true|on|1) AUTO_UPDATE_VAL="true" ;;
+    n|no|false|off|0) AUTO_UPDATE_VAL="false" ;;
+    *) echo "ERROR: --auto-update must be yes or no" >&2; exit 1 ;;
+  esac
+elif [[ -n "$TTY_IN" ]]; then
+  echo "==> Updates"
+  read -r -p "Auto update (this is recommended)? [Y/n]: " au_ans <"$TTY_IN"
+  if [[ -z "${au_ans// /}" || "${au_ans,,}" == y* ]]; then
+    AUTO_UPDATE_VAL="true"
+  else
+    AUTO_UPDATE_VAL="false"
+  fi
+fi
+if [[ -n "$AUTO_UPDATE_VAL" ]]; then
+  update_yaml_bool_setting "$CFG_FILE" "updates" "auto_update" "$AUTO_UPDATE_VAL"
+  echo "  [ok] updates.auto_update = $AUTO_UPDATE_VAL"
+fi
+
+EXT_TELEM_VAL=""
+if [[ -n "$EXTENDED_TELEM_ARG" ]]; then
+  case "${EXTENDED_TELEM_ARG,,}" in
+    y|yes|true|on|1) EXT_TELEM_VAL="true" ;;
+    n|no|false|off|0) EXT_TELEM_VAL="false" ;;
+    *) echo "ERROR: --extended-telemetry must be yes or no" >&2; exit 1 ;;
+  esac
+elif [[ -n "$TTY_IN" ]]; then
+  echo ""
+  echo "==> Telemetry Preferences"
+  echo "  Basic adoption stats (random install ID, DAU/WAU/MAU, daily token totals; no IPs retained)"
+  echo "  help measure real usage (run with --offline to disable outbound network calls)."
+  echo "  Optional extended telemetry also shares engine version, hardware, speeds, sanitized errors, and public fork status."
+  read -r -p "Enable optional extended telemetry? [Y/n]: " et_ans <"$TTY_IN"
+  if [[ -z "${et_ans// /}" || "${et_ans,,}" == y* ]]; then
+    EXT_TELEM_VAL="true"
+  else
+    echo ""
+    echo "Are you sure? Pick one:"
+    echo "  [1] IM A SELFISH MEANIE AND I WANT TO OPT OUT OF IMPROVING THE EXPERIENCE FOR ME AND EVERYONE ELSE"
+    echo "  [2] I WANT TELEMETRY"
+    read -r -p "Choice [1/2]: " et_confirm <"$TTY_IN"
+    if [[ "${et_confirm// /}" == "1" ]]; then
+      EXT_TELEM_VAL="false"
+    else
+      EXT_TELEM_VAL="true"
+    fi
+  fi
+fi
+if [[ -n "$EXT_TELEM_VAL" ]]; then
+  update_yaml_bool_setting "$CFG_FILE" "telemetry" "extended" "$EXT_TELEM_VAL"
+  echo "  [ok] telemetry.extended = $EXT_TELEM_VAL"
 fi
 
 echo ""

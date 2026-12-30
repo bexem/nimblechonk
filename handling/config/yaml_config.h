@@ -132,6 +132,22 @@ struct NimbleConfig {
         std::string web_dir = "handling/web-svelte/build";
         std::string api_key;                 // optional Bearer token (empty = open localhost)
     } server;
+
+    // [updates]
+    struct {
+        bool auto_update = false;            // Consented in install.sh ("Auto update (recommended)? [Y/n]")
+        bool check_on_startup = true;        // Passive update-available notice (skipped under --offline)
+        std::string repo = "hamb1y/nimblechonk";
+    } updates;
+
+    // [telemetry]
+    struct {
+        bool offline = false;                // --offline disables all outbound telemetry & update checks
+        bool extended = false;               // Opt-in extended telemetry (prompted in install.sh)
+        std::string endpoint;                // hamb1y/stats collector origin (override via NIMBLECHONK_STATS_URL)
+        std::string id_path = "~/.config/nimblechonk/installation_id";
+        std::string spool_path = "~/.cache/nimblechonk/telemetry_spool.json";
+    } telemetry;
 };
 
 // Expand ${VAR} environment variables and leading ~/ home directory.
