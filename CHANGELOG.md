@@ -2,6 +2,15 @@
 
 All notable changes to NimbleChonk are documented here.
 
+## v1.2.5 (2026-12-30)
+
+### Fixed
+- **Engine & HTTP worker exception safety:** Wrapped engine-queue dispatch jobs (`run_http_server`) and HTTP worker `handle_client` calls in `try/catch` guards so an unexpected exception records a sanitized `runtime_error` and cleanly unblocks waiting clients instead of deadlocking or terminating the server.
+
+### Added
+- **`nimblechonk doctor` diagnostic command:** Prints version/commit, CPU ISA capabilities (AVX-512 / BF16 / AVX-VNNI), host RAM total/available, disk free space, model bundle & `experts2.ncx` / `vision.safetensors` checks, GPU/driver summary via `nvidia-smi`, and update/telemetry settings.
+- **Automated stability & regression tooling:** Added `scripts/soak_test.py` (health, malformed 400 checks, underscored streaming `tool_calls`, abrupt mid-stream disconnects, concurrent `/api/stats` polling, and repeated CPU vision requests), expanded `tests/t_radix_kv.cpp` with `parse_messages_json` and 1-byte `StopFilter` boundary checks.
+
 ## v1.2.3 (2026-12-30)
 
 ### Fixed

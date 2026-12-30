@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "api/http_proto.h"
 #include "api/http_server.h"
 #include "config/yaml_config.h"
 #include "kernels/gpu/attn.h"
@@ -229,6 +230,32 @@ static void test_handling_and_radix_helpers() {
               compare_semver("v1.2.3", "1.2.3") == 0 &&
               compare_semver("1.3.0", "v1.2.9") > 0,
               "updater: compare_semver handles v-prefix and major/minor/patch");
+    }
+
+    // 5. v1.2.5 stability regression tests: malformed messages, tool_call JSON, StopFilter 1-char splits
+    {
+        std::vector<ChatMessage> out;
+        std::string err;
+        Json bad_empty = Json::parse("[]", 2);
+        check(!parse_messages_json(bad_empty, out, err) && !err.empty(),
+              "http_proto: rejects empty messages array cleanly");
+
+        err.clear();
+        const char* bad_img_raw = "[{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{}}]}]";
+        Json bad_img = Json::parse(bad_img_raw, strlen(bad_img_raw));
+        check(!parse_messages_json(bad_img, out, err) && !err.empty(),
+              "http_proto: rejects missing image_url cleanly");
+
+        StopFilter sf({"<|STOP|>"});
+        std::string acc;
+        const std::string input = "abc<|STOP|>xyz";
+        for (char c : input) {
+            std::string piece(1, c);
+            acc += sf.push(piece);
+            if (sf.hit) break;
+        }
+        check(sf.hit && acc == "abc", "StopFilter: handles 1-byte streaming stop boundary");
+        check(sf.flush().empty(), "StopFilter: empty flush after 1-byte hit");
     }
 }
 

@@ -908,7 +908,19 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
                     cfd = sock_q.front();
                     sock_q.pop_front();
                 }
-                if (cfd >= 0) handle_client(cfd);
+                if (cfd >= 0) {
+                    try {
+                        handle_client(cfd);
+                    } catch (const std::exception& ex) {
+                        server_log("http worker caught exception: %s", ex.what());
+                        reporter.record_error("runtime_error");
+                        close(cfd);
+                    } catch (...) {
+                        server_log("http worker caught unknown exception");
+                        reporter.record_error("runtime_error");
+                        close(cfd);
+                    }
+                }
             }
         });
     }
@@ -946,7 +958,15 @@ int run_http_server(Runtime& rt, const NimbleConfig& cfg, const std::string& roo
             }
         }
         if (job) {
-            job->fn();
+            try {
+                job->fn();
+            } catch (const std::exception& ex) {
+                server_log("engine job caught exception: %s", ex.what());
+                reporter.record_error("runtime_error");
+            } catch (...) {
+                server_log("engine job caught unknown exception");
+                reporter.record_error("runtime_error");
+            }
             {
                 std::lock_guard<std::mutex> lk(job->mu);
                 job->done = true;

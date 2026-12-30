@@ -12,6 +12,7 @@
 #include "api/http_server.h"
 #include "api/telemetry.h"
 #include "common/base.h"
+#include "common/cpudispatch.h"
 #include "common/program_dir.h"
 #include "common/version.h"
 #include "config/yaml_config.h"
@@ -19,6 +20,9 @@
 #include "telemetry/reporter.h"
 #include "update/updater.h"
 #include "vision/img_decode.h"
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
 
 using namespace nc;
 
@@ -328,6 +332,50 @@ static int cmd_sweep(const CliArgs& a, const NimbleConfig& cfg, const std::strin
     return 0;
 }
 
+static int cmd_doctor(const NimbleConfig& cfg, const std::string& cfg_src, const std::string& root_d) {
+    printf("NimbleChonk Doctor (v%s, commit %s%s)\n",
+           build_version().c_str(), build_commit().c_str(), build_dirty() ? ", dirty" : "");
+    printf("  Root dir:   %s\n", root_d.c_str());
+    printf("  Config:     %s\n", cfg_src.empty() ? "(built-in defaults)" : cfg_src.c_str());
+    printf("  CPU ISA:    %s (AVX-512=%s, AVX-512 BF16=%s, AVX-VNNI=%s)\n",
+           cpu_kernel_name(),
+           cpu_has_avx512() ? "yes" : "no",
+           cpu_has_avx512_bf16() ? "yes" : "no",
+           cpu_has_avxvnni() ? "yes" : "no");
+    double ram_total = (double)sysconf(_SC_PHYS_PAGES) * (double)sysconf(_SC_PAGESIZE) / (1024.0 * 1024.0 * 1024.0);
+    double ram_avail = nc_platform_mem_available_gib();
+    printf("  Host RAM:   %.2f GiB total, %.2f GiB available\n", ram_total, ram_avail);
+
+    std::string ckpt = expand_yaml_string(cfg.model.checkpoint);
+    struct stat st{};
+    printf("  Model dir:  %s (%s)\n", ckpt.c_str(), stat(ckpt.c_str(), &st) == 0 ? "found" : "MISSING");
+    std::string ef2 = ckpt + "/experts2.ncx";
+    if (stat(ef2.c_str(), &st) == 0) {
+        printf("  experts2:   %.2f GiB (%s)\n", (double)st.st_size / (1024.0 * 1024.0 * 1024.0), ef2.c_str());
+    }
+    std::string vis = ckpt + "/vision.safetensors";
+    printf("  vision:     %s\n", stat(vis.c_str(), &st) == 0 ? "present (CPU Pixtral ViT)" : "not installed");
+
+    struct statvfs vfs{};
+    const char* df_target = stat(ckpt.c_str(), &st) == 0 ? ckpt.c_str() : root_d.c_str();
+    if (statvfs(df_target, &vfs) == 0) {
+        double free_gib = (double)vfs.f_bavail * (double)vfs.f_frsize / (1024.0 * 1024.0 * 1024.0);
+        printf("  Disk free:  %.2f GiB (%s)\n", free_gib, df_target);
+    }
+    printf("  GPU:\n");
+    fflush(stdout);
+    int rc = system("nvidia-smi --query-gpu=name,driver_version,memory.total,memory.free --format=csv,noheader 2>/dev/null | sed 's/^/    /'");
+    if (rc != 0) printf("    (nvidia-smi unavailable)\n");
+    printf("  Telemetry:  %s | extended=%s | endpoint=%s\n",
+           cfg.telemetry.offline ? "offline" : "online",
+           cfg.telemetry.extended ? "on" : "off",
+           cfg.telemetry.endpoint.empty() ? "(local spool only)" : cfg.telemetry.endpoint.c_str());
+    printf("  Updates:    auto_update=%s | check_on_startup=%s\n",
+           cfg.updates.auto_update ? "on" : "off",
+           cfg.updates.check_on_startup ? "on" : "off");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
@@ -348,6 +396,9 @@ int main(int argc, char** argv) {
     if (a.cmd == "config") {
         fputs(dump_yaml_config(cfg, cfg_src.empty() ? "built-in defaults" : cfg_src).c_str(), stdout);
         return 0;
+    }
+    if (a.cmd == "doctor") {
+        return cmd_doctor(cfg, cfg_src, root_d);
     }
     if (a.cmd == "update") {
         return cmd_update(cfg, root_d, a.flag("check", false), a.flag("yes", false));
@@ -431,6 +482,7 @@ int main(int argc, char** argv) {
             "  nimblechonk sweep        [--config FILE] [--ckpt DIR] [--tokens N]\n"
             "  nimblechonk topics-build [--traces FILE] [--base FILE] [--out FILE] [--clusters 64]\n"
             "  nimblechonk update       [--check] [--yes]\n"
+            "  nimblechonk doctor       [--config FILE]\n"
             "  nimblechonk telemetry    [show | reset-id | extended on|off]\n"
             "  nimblechonk config       [--config FILE] [overrides...]\n"
             "Common overrides:\n"
